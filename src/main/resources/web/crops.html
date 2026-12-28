@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Crops &middot; Agri Supply Chain</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body data-page="crops">
+
+<aside id="sidebar"></aside>
+
+<main id="main">
+    <div class="page-head">
+        <div>
+            <div class="breadcrumb">Master Data</div>
+            <h1>Crops</h1>
+            <p>Crop catalogue with category and growing season.</p>
+        </div>
+        <button class="btn btn-primary" id="addBtn"></button>
+    </div>
+
+    <div class="card">
+        <div class="toolbar">
+            <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/>
+                     <path d="m15.5 15.5 4.5 4.5"/></svg>
+                <input type="search" id="search" placeholder="Search by crop name, category or season...">
+            </div>
+            <span class="muted" id="count" style="font-size:12.8px"></span>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                    <tr>
+                        <th style="width:70px">ID</th>
+                        <th>Crop name</th>
+                        <th>Category</th>
+                        <th>Season</th>
+                        <th class="actions" style="width:130px">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="tbody"></tbody>
+            </table>
+        </div>
+    </div>
+</main>
+
+<div class="modal" id="cropModal">
+    <div class="modal-box" style="max-width:480px">
+        <div class="modal-head">
+            <h2 id="modalTitle">Add crop</h2>
+            <button class="btn-icon" data-close aria-label="Close"></button>
+        </div>
+        <form id="cropForm" novalidate>
+            <div class="modal-body">
+                <div class="field">
+                    <label for="cropName">Crop name</label>
+                    <input class="input" id="cropName" name="cropName" maxlength="100" required
+                           placeholder="e.g. Sugarcane">
+                    <div class="hint">Crop names must be unique.</div>
+                </div>
+                <div class="field">
+                    <label for="category">Category</label>
+                    <input class="input" id="category" name="category" maxlength="50" required
+                           list="categoryList" placeholder="e.g. Cereal">
+                    <datalist id="categoryList">
+                        <option>Cereal</option>
+                        <option>Pulse</option>
+                        <option>Oilseed</option>
+                        <option>Vegetable</option>
+                        <option>Fruit</option>
+                        <option>Cash Crop</option>
+                    </datalist>
+                </div>
+                <div class="field">
+                    <label for="season">Season</label>
+                    <input class="input" id="season" name="season" maxlength="50" required
+                           list="seasonList" placeholder="e.g. Kharif">
+                    <datalist id="seasonList">
+                        <option>Kharif</option>
+                        <option>Rabi</option>
+                        <option>Summer</option>
+                        <option>Zaid</option>
+                    </datalist>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+                <button type="submit" class="btn btn-primary" id="saveBtn">Save crop</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const COLUMNS = 5;
+let records = [];
+let editingId = null;
+
+const tbody = document.getElementById('tbody');
+const form = document.getElementById('cropForm');
+
+document.getElementById('addBtn').innerHTML = icon('plus', 15) + 'Add crop';
+document.querySelectorAll('.btn-icon[data-close]').forEach((b) => { b.innerHTML = icon('close', 16); });
+
+async function load(search = '') {
+    setLoading(tbody, COLUMNS);
+    try {
+        records = await api('/api/crops' + (search ? '?search=' + encodeURIComponent(search) : ''));
+        document.getElementById('count').textContent =
+            records.length + (records.length === 1 ? ' crop' : ' crops');
+
+        if (records.length === 0) {
+            tbody.innerHTML = emptyState(COLUMNS, search ? 'No matches' : 'No crops yet',
+                search ? 'Try a different search term.' : 'Add your first crop to begin.');
+            return;
+        }
+
+        tbody.innerHTML = records.map((c) => `
+            <tr>
+                <td class="id">${c.cropId}</td>
+                <td style="font-weight:600">${escapeHtml(c.cropName)}</td>
+                <td><span class="badge grey">${escapeHtml(c.category)}</span></td>
+                <td>${escapeHtml(c.season)}</td>
+                <td class="actions">
+                    <button class="btn-link" data-edit="${c.cropId}">Edit</button>
+                    <button class="btn-link danger" data-del="${c.cropId}">Delete</button>
+                </td>
+            </tr>`).join('');
+    } catch (e) {
+        tbody.innerHTML = emptyState(COLUMNS, 'Could not load crops', e.message);
+        toast(e.message, 'error', 6000);
+    }
+}
+
+document.getElementById('search').addEventListener('input', debounce((e) => load(e.target.value), 280));
+
+document.getElementById('addBtn').addEventListener('click', () => {
+    editingId = null;
+    form.reset();
+    document.getElementById('modalTitle').textContent = 'Add crop';
+    document.getElementById('saveBtn').textContent = 'Save crop';
+    openModal('cropModal');
+    document.getElementById('cropName').focus();
+});
+
+tbody.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-edit]');
+    const delBtn = e.target.closest('[data-del]');
+
+    if (editBtn) {
+        const row = records.find((r) => r.cropId === Number(editBtn.dataset.edit));
+        if (!row) { return; }
+        editingId = row.cropId;
+        form.reset();
+        fillForm(form, row);
+        document.getElementById('modalTitle').textContent = 'Edit crop #' + row.cropId;
+        document.getElementById('saveBtn').textContent = 'Update crop';
+        openModal('cropModal');
+    }
+
+    if (delBtn) {
+        const row = records.find((r) => r.cropId === Number(delBtn.dataset.del));
+        if (!row) { return; }
+        const ok = await confirmAction({
+            title: 'Delete crop?',
+            message: `"${row.cropName}" will be removed. If it is used by production records or orders, the delete is blocked.`,
+        });
+        if (!ok) { return; }
+        try {
+            await api('/api/crops/' + row.cropId, { method: 'DELETE' });
+            toast('Crop deleted.');
+            load(document.getElementById('search').value);
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    }
+});
+
+form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = readForm(form);
+    await withBusy(document.getElementById('saveBtn'), async () => {
+        try {
+            if (editingId === null) {
+                await api('/api/crops', { method: 'POST', body: payload });
+                toast('Crop added successfully.');
+            } else {
+                await api('/api/crops/' + editingId, { method: 'PUT', body: payload });
+                toast('Crop updated successfully.');
+            }
+            closeModal('cropModal');
+            load(document.getElementById('search').value);
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    });
+});
+
+load();
+</script>
+</body>
+</html>

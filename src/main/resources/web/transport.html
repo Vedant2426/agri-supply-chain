@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Transport &middot; Agri Supply Chain</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body data-page="transport">
+
+<aside id="sidebar"></aside>
+
+<main id="main">
+    <div class="page-head">
+        <div>
+            <div class="breadcrumb">Transactions</div>
+            <h1>Transport</h1>
+            <p>Vehicle, driver and route for an order. ORDER to TRANSPORT is a 1:1 relationship.</p>
+        </div>
+        <button class="btn btn-primary" id="addBtn"></button>
+    </div>
+
+    <div class="card">
+        <div class="toolbar">
+            <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/>
+                     <path d="m15.5 15.5 4.5 4.5"/></svg>
+                <input type="search" id="search" placeholder="Search by vehicle, driver, destination or buyer...">
+            </div>
+            <span class="muted" id="count" style="font-size:12.8px"></span>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                    <tr>
+                        <th style="width:70px">ID</th>
+                        <th>Order</th>
+                        <th>Buyer / Crop</th>
+                        <th>Vehicle</th>
+                        <th>Driver</th>
+                        <th>Route</th>
+                        <th>Date</th>
+                        <th>Delivery</th>
+                        <th class="actions" style="width:130px">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="tbody"></tbody>
+            </table>
+        </div>
+    </div>
+</main>
+
+<div class="modal" id="transportModal">
+    <div class="modal-box" style="max-width:600px">
+        <div class="modal-head">
+            <h2 id="modalTitle">Add transport record</h2>
+            <button class="btn-icon" data-close aria-label="Close"></button>
+        </div>
+        <form id="transportForm" novalidate>
+            <div class="modal-body">
+                <div class="field">
+                    <label for="orderId">Order</label>
+                    <select class="input" id="orderId" name="orderId" required></select>
+                    <div class="hint">Only orders without a delivery record are listed.</div>
+                </div>
+
+                <div class="form-grid">
+                    <div class="field">
+                        <label for="vehicleNo">Vehicle number</label>
+                        <input class="input" id="vehicleNo" name="vehicleNo" maxlength="30" required
+                               placeholder="e.g. MH12AB1234">
+                    </div>
+                    <div class="field">
+                        <label for="driverName">Driver name</label>
+                        <input class="input" id="driverName" name="driverName" maxlength="100" required
+                               placeholder="e.g. Rafiq Shaikh">
+                    </div>
+                    <div class="field">
+                        <label for="source">Source (village)</label>
+                        <input class="input" id="source" name="source" maxlength="255" required
+                               placeholder="e.g. Baramati">
+                    </div>
+                    <div class="field">
+                        <label for="destination">Destination</label>
+                        <input class="input" id="destination" name="destination" maxlength="255" required
+                               placeholder="e.g. Market Yard, Pune">
+                    </div>
+                    <div class="field">
+                        <label for="transportDate">Transport date</label>
+                        <input class="input" id="transportDate" name="transportDate" type="date" required>
+                    </div>
+                    <div class="field">
+                        <label for="deliveryStatus">Delivery status</label>
+                        <select class="select" id="deliveryStatus" name="deliveryStatus" style="width:100%" required>
+                            <option value="Pending">Pending</option>
+                            <option value="In Transit">In Transit</option>
+                            <option value="Delivered">Delivered</option>
+                            <option value="Failed">Failed</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+                <button type="submit" class="btn btn-primary" id="saveBtn">Save record</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const COLUMNS = 9;
+let records = [];
+let options = null;
+let editingId = null;
+
+const tbody = document.getElementById('tbody');
+const form = document.getElementById('transportForm');
+const orderSelect = document.getElementById('orderId');
+
+document.getElementById('addBtn').innerHTML = icon('plus', 15) + 'Add transport';
+document.querySelectorAll('.btn-icon[data-close]').forEach((b) => { b.innerHTML = icon('close', 16); });
+
+async function loadOrderOptions(extraOrder) {
+    options = await api('/api/options');
+    let items = options.ordersWithoutTransport.slice();
+
+    /* When editing, the current order already has this transport record,
+       so it is not in the "available" list - add it back manually. */
+    if (extraOrder && !items.some((i) => i.id === extraOrder.id)) {
+        items.unshift(extraOrder);
+    }
+    fillSelect(orderSelect, items, { placeholder: 'Select an order...' });
+}
+
+async function load(search = '') {
+    setLoading(tbody, COLUMNS);
+    try {
+        records = await api('/api/transport' + (search ? '?search=' + encodeURIComponent(search) : ''));
+        document.getElementById('count').textContent =
+            records.length + (records.length === 1 ? ' delivery' : ' deliveries');
+
+        if (records.length === 0) {
+            tbody.innerHTML = emptyState(COLUMNS, search ? 'No matches' : 'No transport records yet',
+                search ? 'Try a different search term.' : 'Assign a vehicle to an order.');
+            return;
+        }
+
+        tbody.innerHTML = records.map((t) => `
+            <tr>
+                <td class="id">${t.transportId}</td>
+                <td class="id">#${t.orderId}</td>
+                <td>
+                    <div style="font-weight:600">${escapeHtml(t.buyerName)}</div>
+                    <div class="muted" style="font-size:12px">${escapeHtml(t.cropName)}</div>
+                </td>
+                <td class="mono">${escapeHtml(t.vehicleNo)}</td>
+                <td>${escapeHtml(t.driverName)}</td>
+                <td class="soft" style="font-size:12.6px">
+                    ${escapeHtml(t.source)} &rarr; ${escapeHtml(t.destination)}
+                </td>
+                <td class="nowrap">${dateStr(t.transportDate)}</td>
+                <td>${badge(t.deliveryStatus)}</td>
+                <td class="actions">
+                    <button class="btn-link" data-edit="${t.transportId}">Edit</button>
+                    <button class="btn-link danger" data-del="${t.transportId}">Delete</button>
+                </td>
+            </tr>`).join('');
+    } catch (e) {
+        tbody.innerHTML = emptyState(COLUMNS, 'Could not load transport', e.message);
+        toast(e.message, 'error', 6000);
+    }
+}
+
+document.getElementById('search').addEventListener('input', debounce((e) => load(e.target.value), 280));
+
+document.getElementById('addBtn').addEventListener('click', async () => {
+    editingId = null;
+    form.reset();
+    try {
+        await loadOrderOptions(null);
+        document.getElementById('transportDate').value = today();
+        document.getElementById('modalTitle').textContent = 'Add transport record';
+        document.getElementById('saveBtn').textContent = 'Save record';
+        openModal('transportModal');
+
+        if (orderSelect.options.length <= 1) {
+            toast('Every order already has a transport record. Create a new order first.', 'info', 5000);
+        }
+    } catch (e) {
+        toast(e.message, 'error', 6000);
+    }
+});
+
+tbody.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-edit]');
+    const delBtn = e.target.closest('[data-del]');
+
+    if (editBtn) {
+        const row = records.find((r) => r.transportId === Number(editBtn.dataset.edit));
+        if (!row) { return; }
+        try {
+            await loadOrderOptions({
+                id: row.orderId,
+                label: `#${row.orderId} - ${row.buyerName} / ${row.cropName}`,
+            });
+            editingId = row.transportId;
+            form.reset();
+            fillForm(form, row);
+            document.getElementById('modalTitle').textContent = 'Edit transport #' + row.transportId;
+            document.getElementById('saveBtn').textContent = 'Update record';
+            openModal('transportModal');
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    }
+
+    if (delBtn) {
+        const row = records.find((r) => r.transportId === Number(delBtn.dataset.del));
+        if (!row) { return; }
+        const ok = await confirmAction({
+            title: 'Delete transport record?',
+            message: `The delivery for order #${row.orderId} (${row.vehicleNo}) will be removed. `
+                + 'The order itself is not affected.',
+        });
+        if (!ok) { return; }
+        try {
+            await api('/api/transport/' + row.transportId, { method: 'DELETE' });
+            toast('Transport record deleted.');
+            load(document.getElementById('search').value);
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    }
+});
+
+form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = readForm(form);
+    await withBusy(document.getElementById('saveBtn'), async () => {
+        try {
+            if (editingId === null) {
+                await api('/api/transport', { method: 'POST', body: payload });
+                toast('Transport record added.');
+            } else {
+                await api('/api/transport/' + editingId, { method: 'PUT', body: payload });
+                toast('Transport record updated.');
+            }
+            closeModal('transportModal');
+            load(document.getElementById('search').value);
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    });
+});
+
+load();
+</script>
+</body>
+</html>

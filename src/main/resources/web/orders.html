@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Orders &middot; Agri Supply Chain</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body data-page="orders">
+
+<aside id="sidebar"></aside>
+
+<main id="main">
+    <div class="page-head">
+        <div>
+            <div class="breadcrumb">Transactions</div>
+            <h1>Orders</h1>
+            <p>Buyers order a crop from a specific farmer. BUYER &rarr; PLACES &rarr; ORDER.</p>
+        </div>
+        <button class="btn btn-primary" id="addBtn"></button>
+    </div>
+
+    <div class="card">
+        <div class="toolbar">
+            <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/>
+                     <path d="m15.5 15.5 4.5 4.5"/></svg>
+                <input type="search" id="search" placeholder="Search by buyer, farmer or crop...">
+            </div>
+            <select class="select" id="statusFilter">
+                <option value="">All statuses</option>
+                <option>Pending</option>
+                <option>Confirmed</option>
+                <option>Shipped</option>
+                <option>Delivered</option>
+                <option>Cancelled</option>
+            </select>
+            <span class="muted" id="count" style="font-size:12.8px"></span>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                    <tr>
+                        <th style="width:70px">ID</th>
+                        <th>Buyer</th>
+                        <th>Farmer</th>
+                        <th>Crop</th>
+                        <th class="right">Quantity</th>
+                        <th>Order date</th>
+                        <th>Status</th>
+                        <th class="actions" style="width:130px">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="tbody"></tbody>
+            </table>
+        </div>
+    </div>
+</main>
+
+<div class="modal" id="orderModal">
+    <div class="modal-box" style="max-width:560px">
+        <div class="modal-head">
+            <h2 id="modalTitle">Create order</h2>
+            <button class="btn-icon" data-close aria-label="Close"></button>
+        </div>
+        <form id="orderForm" novalidate>
+            <div class="modal-body">
+                <div class="field">
+                    <label for="buyerId">Buyer</label>
+                    <select class="input" id="buyerId" name="buyerId" required></select>
+                </div>
+                <div class="form-grid">
+                    <div class="field">
+                        <label for="farmerId">Farmer</label>
+                        <select class="input" id="farmerId" name="farmerId" required></select>
+                    </div>
+                    <div class="field">
+                        <label for="cropId">Crop</label>
+                        <select class="input" id="cropId" name="cropId" required></select>
+                    </div>
+                    <div class="field">
+                        <label for="quantity">Quantity</label>
+                        <input class="input" id="quantity" name="quantity" type="number"
+                               step="0.01" min="0.01" required placeholder="e.g. 120.00">
+                    </div>
+                    <div class="field">
+                        <label for="orderDate">Order date</label>
+                        <input class="input" id="orderDate" name="orderDate" type="date" required>
+                    </div>
+                    <div class="field span-2">
+                        <label for="status">Status</label>
+                        <select class="select" id="status" name="status" style="width:100%" required>
+                            <option value="Pending">Pending</option>
+                            <option value="Confirmed">Confirmed</option>
+                            <option value="Shipped">Shipped</option>
+                            <option value="Delivered">Delivered</option>
+                            <option value="Cancelled">Cancelled</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+                <button type="submit" class="btn btn-primary" id="saveBtn">Save order</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const COLUMNS = 8;
+let records = [];
+let options = null;
+let editingId = null;
+
+const tbody = document.getElementById('tbody');
+const form = document.getElementById('orderForm');
+const searchInput = document.getElementById('search');
+const statusFilter = document.getElementById('statusFilter');
+
+document.getElementById('addBtn').innerHTML = icon('plus', 15) + 'Create order';
+document.querySelectorAll('.btn-icon[data-close]').forEach((b) => { b.innerHTML = icon('close', 16); });
+
+async function loadOptions() {
+    if (!options) { options = await api('/api/options'); }
+    fillSelect(document.getElementById('buyerId'), options.buyers, { placeholder: 'Select buyer...' });
+    fillSelect(document.getElementById('farmerId'), options.farmers, { placeholder: 'Select farmer...' });
+    fillSelect(document.getElementById('cropId'), options.crops, { placeholder: 'Select crop...' });
+}
+
+async function load() {
+    setLoading(tbody, COLUMNS);
+    const params = new URLSearchParams();
+    if (searchInput.value.trim()) { params.set('search', searchInput.value.trim()); }
+    if (statusFilter.value) { params.set('status', statusFilter.value); }
+    const qs = params.toString();
+
+    try {
+        records = await api('/api/orders' + (qs ? '?' + qs : ''));
+        document.getElementById('count').textContent =
+            records.length + (records.length === 1 ? ' order' : ' orders');
+
+        if (records.length === 0) {
+            tbody.innerHTML = emptyState(COLUMNS, 'No orders found',
+                (searchInput.value || statusFilter.value)
+                    ? 'Try clearing the search or status filter.'
+                    : 'Create the first order.');
+            return;
+        }
+
+        tbody.innerHTML = records.map((o) => `
+            <tr>
+                <td class="id">#${o.orderId}</td>
+                <td style="font-weight:600">${escapeHtml(o.buyerName)}</td>
+                <td>${escapeHtml(o.farmerName)}</td>
+                <td>${escapeHtml(o.cropName)}</td>
+                <td class="num">${qty(o.quantity)}</td>
+                <td class="nowrap">${dateStr(o.orderDate)}</td>
+                <td>${badge(o.status)}</td>
+                <td class="actions">
+                    <button class="btn-link" data-edit="${o.orderId}">Edit</button>
+                    <button class="btn-link danger" data-del="${o.orderId}">Delete</button>
+                </td>
+            </tr>`).join('');
+    } catch (e) {
+        tbody.innerHTML = emptyState(COLUMNS, 'Could not load orders', e.message);
+        toast(e.message, 'error', 6000);
+    }
+}
+
+searchInput.addEventListener('input', debounce(load, 280));
+statusFilter.addEventListener('change', load);
+
+document.getElementById('addBtn').addEventListener('click', async () => {
+    editingId = null;
+    form.reset();
+    try {
+        await loadOptions();
+        document.getElementById('orderDate').value = today();
+        document.getElementById('modalTitle').textContent = 'Create order';
+        document.getElementById('saveBtn').textContent = 'Save order';
+        openModal('orderModal');
+    } catch (e) {
+        toast(e.message, 'error', 6000);
+    }
+});
+
+tbody.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-edit]');
+    const delBtn = e.target.closest('[data-del]');
+
+    if (editBtn) {
+        const row = records.find((r) => r.orderId === Number(editBtn.dataset.edit));
+        if (!row) { return; }
+        try {
+            await loadOptions();
+            editingId = row.orderId;
+            form.reset();
+            fillForm(form, row);
+            document.getElementById('modalTitle').textContent = 'Edit order #' + row.orderId;
+            document.getElementById('saveBtn').textContent = 'Update order';
+            openModal('orderModal');
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    }
+
+    if (delBtn) {
+        const row = records.find((r) => r.orderId === Number(delBtn.dataset.del));
+        if (!row) { return; }
+        const ok = await confirmAction({
+            title: 'Delete order?',
+            message: `Order #${row.orderId} (${row.buyerName} / ${row.cropName}) will be removed. `
+                + 'Any transport record for it is deleted by the database as well.',
+        });
+        if (!ok) { return; }
+        try {
+            await api('/api/orders/' + row.orderId, { method: 'DELETE' });
+            toast('Order deleted.');
+            load();
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    }
+});
+
+form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = readForm(form);
+    await withBusy(document.getElementById('saveBtn'), async () => {
+        try {
+            if (editingId === null) {
+                await api('/api/orders', { method: 'POST', body: payload });
+                toast('Order created successfully.');
+            } else {
+                await api('/api/orders/' + editingId, { method: 'PUT', body: payload });
+                toast('Order updated successfully.');
+            }
+            closeModal('orderModal');
+            load();
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    });
+});
+
+load();
+</script>
+</body>
+</html>

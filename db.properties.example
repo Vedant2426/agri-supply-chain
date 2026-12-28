@@ -1,0 +1,18 @@
+# Copy to src/main/resources/db.properties for local development only.
+# That file is git-ignored. Do NOT commit real credentials.
+#
+# Alternatively set environment variables (they take precedence):
+#   DB_URL, DB_USER, DB_PASSWORD, SERVER_HOST, SERVER_PORT
+#
+# DB_USER and DB_PASSWORD are required; startup fails without them.
+# For a local MySQL 8 server using caching_sha2_password without TLS, you may
+# need to append ?allowPublicKeyRetrieval=true to DB_URL explicitly.
+# Never expose this server on a public interface: it has no authentication.
+
+db.url=jdbc:mysql://localhost:3306/agri_supply_chain
+db.user=REPLACE_WITH_DB_USER
+db.password=REPLACE_WITH_DB_PASSWORD
+
+# Bind to localhost by default.
+server.host=127.0.0.1
+server.port=8080

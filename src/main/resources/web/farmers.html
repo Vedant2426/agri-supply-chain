@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Farmers &middot; Agri Supply Chain</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body data-page="farmers">
+
+<aside id="sidebar"></aside>
+
+<main id="main">
+    <div class="page-head">
+        <div>
+            <div class="breadcrumb">Master Data</div>
+            <h1>Farmers</h1>
+            <p>Contact details and village of every registered farmer.</p>
+        </div>
+        <button class="btn btn-primary" id="addBtn"></button>
+    </div>
+
+    <div class="card">
+        <div class="toolbar">
+            <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/>
+                     <path d="m15.5 15.5 4.5 4.5"/></svg>
+                <input type="search" id="search" placeholder="Search by name, village, phone or address...">
+            </div>
+            <span class="muted" id="count" style="font-size:12.8px"></span>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                    <tr>
+                        <th style="width:70px">ID</th>
+                        <th>Name</th>
+                        <th>Phone</th>
+                        <th>Village</th>
+                        <th>Address</th>
+                        <th class="actions" style="width:130px">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="tbody"></tbody>
+            </table>
+        </div>
+    </div>
+</main>
+
+<!-- Add / edit farmer -->
+<div class="modal" id="farmerModal">
+    <div class="modal-box">
+        <div class="modal-head">
+            <h2 id="modalTitle">Add farmer</h2>
+            <button class="btn-icon" data-close aria-label="Close"></button>
+        </div>
+        <form id="farmerForm" novalidate>
+            <div class="modal-body">
+                <div class="form-grid">
+                    <div class="field span-2">
+                        <label for="name">Farmer name</label>
+                        <input class="input" id="name" name="name" maxlength="100" required
+                               placeholder="e.g. Ramesh Patil">
+                    </div>
+                    <div class="field">
+                        <label for="phone">Phone</label>
+                        <input class="input" id="phone" name="phone" maxlength="20" required
+                               placeholder="10-15 digit mobile number">
+                    </div>
+                    <div class="field">
+                        <label for="village">Village</label>
+                        <input class="input" id="village" name="village" maxlength="100" required
+                               placeholder="e.g. Baramati">
+                    </div>
+                    <div class="field span-2">
+                        <label for="address">Address</label>
+                        <input class="input" id="address" name="address" maxlength="255" required
+                               placeholder="At Post / Gat number / landmark">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+                <button type="submit" class="btn btn-primary" id="saveBtn">Save farmer</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const COLUMNS = 6;
+let records = [];
+let editingId = null;
+
+const tbody = document.getElementById('tbody');
+const form = document.getElementById('farmerForm');
+const modal = document.getElementById('farmerModal');
+
+document.getElementById('addBtn').innerHTML = icon('plus', 15) + 'Add farmer';
+document.querySelectorAll('.btn-icon[data-close]').forEach((b) => { b.innerHTML = icon('close', 16); });
+
+async function load(search = '') {
+    setLoading(tbody, COLUMNS);
+    try {
+        records = await api('/api/farmers' + (search ? '?search=' + encodeURIComponent(search) : ''));
+        document.getElementById('count').textContent =
+            records.length + (records.length === 1 ? ' farmer' : ' farmers');
+
+        if (records.length === 0) {
+            tbody.innerHTML = emptyState(COLUMNS, search ? 'No matches' : 'No farmers yet',
+                search ? 'Try a different search term.' : 'Add your first farmer to begin.');
+            return;
+        }
+
+        tbody.innerHTML = records.map((f) => `
+            <tr>
+                <td class="id">${f.farmerId}</td>
+                <td style="font-weight:600">${escapeHtml(f.name)}</td>
+                <td class="mono">${escapeHtml(f.phone)}</td>
+                <td>${escapeHtml(f.village)}</td>
+                <td class="soft">${escapeHtml(f.address)}</td>
+                <td class="actions">
+                    <button class="btn-link" data-edit="${f.farmerId}">Edit</button>
+                    <button class="btn-link danger" data-del="${f.farmerId}">Delete</button>
+                </td>
+            </tr>`).join('');
+    } catch (e) {
+        tbody.innerHTML = emptyState(COLUMNS, 'Could not load farmers', e.message);
+        toast(e.message, 'error', 6000);
+    }
+}
+
+document.getElementById('search').addEventListener('input', debounce((e) => load(e.target.value), 280));
+
+document.getElementById('addBtn').addEventListener('click', () => {
+    editingId = null;
+    form.reset();
+    document.getElementById('modalTitle').textContent = 'Add farmer';
+    document.getElementById('saveBtn').textContent = 'Save farmer';
+    openModal('farmerModal');
+    document.getElementById('name').focus();
+});
+
+tbody.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-edit]');
+    const delBtn = e.target.closest('[data-del]');
+
+    if (editBtn) {
+        const row = records.find((r) => r.farmerId === Number(editBtn.dataset.edit));
+        if (!row) { return; }
+        editingId = row.farmerId;
+        form.reset();
+        fillForm(form, row);
+        document.getElementById('modalTitle').textContent = 'Edit farmer #' + row.farmerId;
+        document.getElementById('saveBtn').textContent = 'Update farmer';
+        openModal('farmerModal');
+    }
+
+    if (delBtn) {
+        const row = records.find((r) => r.farmerId === Number(delBtn.dataset.del));
+        if (!row) { return; }
+        const ok = await confirmAction({
+            title: 'Delete farmer?',
+            message: `"${row.name}" will be removed. If this farmer has production records or orders, the database will refuse the delete.`,
+        });
+        if (!ok) { return; }
+        try {
+            await api('/api/farmers/' + row.farmerId, { method: 'DELETE' });
+            toast('Farmer deleted.');
+            load(document.getElementById('search').value);
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    }
+});
+
+form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = readForm(form);
+    await withBusy(document.getElementById('saveBtn'), async () => {
+        try {
+            if (editingId === null) {
+                await api('/api/farmers', { method: 'POST', body: payload });
+                toast('Farmer added successfully.');
+            } else {
+                await api('/api/farmers/' + editingId, { method: 'PUT', body: payload });
+                toast('Farmer updated successfully.');
+            }
+            closeModal('farmerModal');
+            load(document.getElementById('search').value);
+        } catch (err) {
+            toast(err.message, 'error', 6000);
+        }
+    });
+});
+
+load();
+</script>
+</body>
+</html>

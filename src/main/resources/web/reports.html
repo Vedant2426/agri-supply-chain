@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reports &middot; Agri Supply Chain</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body data-page="reports">
+
+<aside id="sidebar"></aside>
+
+<main id="main">
+    <div class="page-head">
+        <div>
+            <div class="breadcrumb">Analysis</div>
+            <h1>Reports</h1>
+            <p>Aggregate queries that join the six tables of the schema.</p>
+        </div>
+        <button class="btn btn-ghost" id="exportBtn" disabled>Export CSV</button>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+        <div class="card-head">
+            <div>
+                <h2>Choose a report</h2>
+                <div class="sub">Each one is a single SQL query run against MySQL</div>
+            </div>
+        </div>
+        <div class="report-list" id="reportList">
+            <div class="loading-row"><span class="spinner"></span>Loading reports...</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <div>
+                <h2 id="reportTitle">No report selected</h2>
+                <div class="sub" id="reportDesc">Pick a report above to see its results.</div>
+            </div>
+            <span class="muted" id="rowCount" style="font-size:12.8px"></span>
+        </div>
+        <div class="table-wrap">
+            <table class="data">
+                <thead id="reportHead"></thead>
+                <tbody id="reportBody">
+                    <tr><td class="empty">
+                        <div class="empty">
+                            <h3>Nothing selected yet</h3>
+                            <p>Select one of the reports to run its query.</p>
+                        </div>
+                    </td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</main>
+
+<script src="/js/app.js"></script>
+<script>
+let reports = [];
+let currentKey = null;
+let currentRows = [];
+let currentColumns = [];
+
+const listHost = document.getElementById('reportList');
+const head = document.getElementById('reportHead');
+const body = document.getElementById('reportBody');
+const exportBtn = document.getElementById('exportBtn');
+
+function humanise(label) {
+    return label.replace(/_/g, ' ');
+}
+
+async function loadReports() {
+    try {
+        reports = await api('/api/reports');
+        listHost.innerHTML = reports.map((r) => `
+            <button class="report-chip" data-key="${escapeHtml(r.key)}">
+                <strong>${escapeHtml(r.title)}</strong>
+                <span>${escapeHtml(r.description)}</span>
+            </button>`).join('');
+        if (reports.length > 0) { runReport(reports[0].key); }
+    } catch (e) {
+        listHost.innerHTML = `<div class="loading-row" style="color:var(--red-600)">
+            ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+async function runReport(key) {
+    currentKey = key;
+    document.querySelectorAll('.report-chip').forEach((c) => {
+        c.classList.toggle('active', c.dataset.key === key);
+    });
+
+    const meta = reports.find((r) => r.key === key);
+    document.getElementById('reportTitle').textContent = meta ? meta.title : key;
+    document.getElementById('reportDesc').textContent = meta ? meta.description : '';
+
+    head.innerHTML = '';
+    body.innerHTML = `<tr><td class="loading-row"><span class="spinner"></span>Running query...</td></tr>`;
+    exportBtn.disabled = true;
+
+    try {
+        const rows = await api('/api/reports/' + encodeURIComponent(key));
+        currentRows = rows;
+        currentColumns = rows.length > 0 ? Object.keys(rows[0]) : [];
+
+        document.getElementById('rowCount').textContent =
+            rows.length + (rows.length === 1 ? ' row' : ' rows');
+
+        if (rows.length === 0) {
+            head.innerHTML = '';
+            body.innerHTML = emptyState(1, 'No results', 'This query returned no rows.');
+            return;
+        }
+
+        head.innerHTML = '<tr>' + currentColumns.map((c) => {
+            const numeric = typeof rows[0][c] === 'number';
+            return `<th class="${numeric ? 'right' : ''}">${escapeHtml(humanise(c))}</th>`;
+        }).join('') + '</tr>';
+
+        body.innerHTML = rows.map((row) => '<tr>' + currentColumns.map((c) => {
+            const value = row[c];
+            if (typeof value === 'number') {
+                return `<td class="num">${num(value)}</td>`;
+            }
+            if (value === null || value === undefined) {
+                return '<td class="muted">&mdash;</td>';
+            }
+            if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                return `<td class="nowrap">${dateStr(value)}</td>`;
+            }
+            return `<td>${escapeHtml(value)}</td>`;
+        }).join('') + '</tr>').join('');
+
+        exportBtn.disabled = false;
+    } catch (e) {
+        head.innerHTML = '';
+        body.innerHTML = emptyState(1, 'Report failed', e.message);
+        toast(e.message, 'error', 6000);
+    }
+}
+
+listHost.addEventListener('click', (e) => {
+    const chip = e.target.closest('.report-chip');
+    if (chip) { runReport(chip.dataset.key); }
+});
+
+exportBtn.addEventListener('click', () => {
+    if (currentRows.length === 0) { return; }
+    const escapeCsv = (v) => {
+        const s = String(v ?? '');
+        return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const lines = [currentColumns.map(escapeCsv).join(',')]
+        .concat(currentRows.map((row) => currentColumns.map((c) => escapeCsv(row[c])).join(',')));
+
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = currentKey + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast('Report exported as CSV.');
+});
+
+loadReports();
+</script>
+</body>
+</html>

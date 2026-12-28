@@ -1,0 +1,30 @@
+# Build output
+target/
+
+# Local configuration and secrets (never commit credentials)
+src/main/resources/db.properties
+.env
+.env.*
+!.env.example
+!db.properties.example
+local.properties
+*.local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Logs and temporary files
+*.log
+*.tmp

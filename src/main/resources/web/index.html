@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Dashboard &middot; Agri Supply Chain</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body data-page="dashboard">
+
+<aside id="sidebar"></aside>
+
+<main id="main">
+    <div class="page-head">
+        <div>
+            <div class="breadcrumb">Overview</div>
+            <h1>Dashboard</h1>
+            <p>Direct farmer to consumer supply chain &mdash; live summary of the database.</p>
+        </div>
+        <div style="display:flex;gap:9px">
+            <a class="btn btn-ghost" href="/reports.html">View reports</a>
+            <a class="btn btn-primary" href="/orders.html">Manage orders</a>
+        </div>
+    </div>
+
+    <section class="stat-grid" id="stats">
+        <div class="stat"><div class="stat-label">Loading</div><div class="stat-value">&mdash;</div></div>
+    </section>
+
+    <section class="grid-2">
+        <div class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Production by crop</h2>
+                    <div class="sub">Top six crops by quantity produced</div>
+                </div>
+                <a class="btn-link" href="/production.html">Open production</a>
+            </div>
+            <div class="card-body"><div class="bars" id="cropChart"></div></div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Orders by status</h2>
+                    <div class="sub">Current order pipeline</div>
+                </div>
+                <a class="btn-link" href="/orders.html">Open orders</a>
+            </div>
+            <div class="card-body"><div class="bars" id="statusChart"></div></div>
+        </div>
+    </section>
+
+    <section class="grid-2">
+        <div class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Recent orders</h2>
+                    <div class="sub">Latest six orders placed by buyers</div>
+                </div>
+                <a class="btn-link" href="/orders.html">See all</a>
+            </div>
+            <div class="table-wrap">
+                <table class="data">
+                    <thead>
+                        <tr>
+                            <th>Order</th>
+                            <th>Buyer</th>
+                            <th>Farmer</th>
+                            <th>Crop</th>
+                            <th class="right">Qty</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="recentBody">
+                        <tr><td colspan="6" class="loading-row">
+                            <span class="spinner"></span>Loading...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Deliveries</h2>
+                    <div class="sub">Transport records by delivery status</div>
+                </div>
+                <a class="btn-link" href="/transport.html">Open transport</a>
+            </div>
+            <div class="card-body"><div class="bars" id="deliveryChart"></div></div>
+        </div>
+    </section>
+</main>
+
+<script src="/js/app.js"></script>
+<script>
+(async function () {
+    try {
+        const d = await api('/api/dashboard');
+
+        /* ---- stat cards ---- */
+        const cards = [
+            { label: 'Farmers',    value: d.farmers,           foot: d.villages + ' villages', cls: '' },
+            { label: 'Crops',      value: d.crops,             foot: 'crop catalogue',         cls: 'violet' },
+            { label: 'Buyers',     value: d.buyers,            foot: 'registered buyers',      cls: 'blue' },
+            { label: 'Orders',     value: d.orders,            foot: qty(d.totalOrdered) + ' units ordered', cls: 'amber' },
+            { label: 'Produced',   value: qty(d.totalProduced), foot: d.productionRecords + ' production records', cls: '' },
+            { label: 'Deliveries', value: d.transports,        foot: d.pendingDeliveries + ' still in progress', cls: 'red' },
+        ];
+        document.getElementById('stats').innerHTML = cards.map((c) => `
+            <div class="stat ${c.cls}">
+                <div class="stat-label">${c.label}</div>
+                <div class="stat-value">${c.value}</div>
+                <div class="stat-foot">${c.foot}</div>
+            </div>`).join('');
+
+        /* ---- bar charts ---- */
+        const bars = (host, rows, tone) => {
+            if (!rows || rows.length === 0) {
+                host.innerHTML = '<p class="muted">No data yet.</p>';
+                return;
+            }
+            const max = Math.max(...rows.map((r) => Number(r.value) || 0), 1);
+            host.innerHTML = rows.map((r) => `
+                <div class="bar-row">
+                    <div class="bar-name" title="${escapeHtml(r.label)}">${escapeHtml(r.label)}</div>
+                    <div class="bar-track">
+                        <div class="bar-fill ${tone || ''}" style="width:${Math.max(2, (Number(r.value) / max) * 100)}%"></div>
+                    </div>
+                    <div class="bar-value">${escapeHtml(r.value)}</div>
+                </div>`).join('');
+        };
+
+        bars(document.getElementById('cropChart'), d.productionByCrop, '');
+        bars(document.getElementById('statusChart'), d.ordersByStatus, 'amber');
+        bars(document.getElementById('deliveryChart'), d.deliveriesByStatus, 'blue');
+
+        /* ---- recent orders ---- */
+        const body = document.getElementById('recentBody');
+        if (!d.recentOrders || d.recentOrders.length === 0) {
+            body.innerHTML = emptyState(6, 'No orders yet', 'Create an order from the Orders screen.');
+        } else {
+            body.innerHTML = d.recentOrders.map((o) => `
+                <tr>
+                    <td class="id">#${o.orderId}</td>
+                    <td>${escapeHtml(o.buyer)}</td>
+                    <td>${escapeHtml(o.farmer)}</td>
+                    <td>${escapeHtml(o.crop)}</td>
+                    <td class="num">${qty(o.quantity)}</td>
+                    <td>${badge(o.status)}</td>
+                </tr>`).join('');
+        }
+    } catch (e) {
+        toast(e.message, 'error', 6000);
+        document.getElementById('stats').innerHTML =
+            `<div class="stat red"><div class="stat-label">Error</div>
+             <div class="stat-value" style="font-size:15px">${escapeHtml(e.message)}</div></div>`;
+    }
+})();
+</script>
+</body>
+</html>
