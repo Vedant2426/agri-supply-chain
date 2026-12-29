@@ -4,13 +4,12 @@
 --  Purpose: The report queries used by the Reports screen, plus a few
 --           extra joins that are useful while explaining the design.
 --
---  Run with:  mysql -u <user> -p agri_supply_chain < sql/03_reports_queries.sql
+--  Run with:  mysql -u <user> -p <database_name> < sql/03_reports_queries.sql
 --
 --  R1-R10 and V2-V3 are read-only. V1 creates or replaces the view
 --  `v_order_summary` (the only DDL statement in this file).
+--  Runs against whichever database the connection is using.
 -- =====================================================================
-
-USE agri_supply_chain;
 
 
 -- ---------------------------------------------------------------------

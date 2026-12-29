@@ -29,9 +29,9 @@ Full DDL: `sql/01_schema.sql`.
 
 ## Section 4 — ER Diagram and Relationships
 
-The diagram is unchanged. A text version that renders in Markdown is in
-`docs/ERD.md`. The relationship table in section 4.1 matches the constraints
-actually created:
+The diagram is unchanged. A Mermaid version that renders in Markdown is in
+[Database design](DATABASE_DESIGN.md). The relationship table in section 4.1
+matches the constraints actually created:
 
 | Report relationship | Implemented as |
 |---|---|

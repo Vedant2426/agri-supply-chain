@@ -1,7 +1,7 @@
 -- =====================================================================
 --  DESTRUCTIVE RESET SCRIPT - EXPLICIT OPT-IN ONLY
 --
---  Drops all six tables of `agri_supply_chain`, including every row.
+--  Drops all six tables of the selected database, including every row.
 --  Never run this against an existing user or production database.
 --  Use only on a newly created, isolated development database.
 --
