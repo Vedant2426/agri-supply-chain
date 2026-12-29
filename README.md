@@ -4,6 +4,8 @@ A Java-based supply chain management application built with JDBC and MySQL to ma
 
 The backend is a standalone Java 17 HTTP service with plain JDBC (no ORM, no framework, no servlet container). All SQL lives in the DAO classes and versioned scripts under `sql/`. The browser frontend is vanilla HTML, CSS and JavaScript with no external dependencies.
 
+[![Java CI](https://github.com/Vedant2426/agri-supply-chain/actions/workflows/ci.yml/badge.svg)](https://github.com/Vedant2426/agri-supply-chain/actions/workflows/ci.yml)
+
 ![Java 17](https://img.shields.io/badge/Java-17-ED8B00?style=flat-square) ![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?style=flat-square) ![JDBC](https://img.shields.io/badge/JDBC-plain_Java-007396?style=flat-square) ![Maven](https://img.shields.io/badge/Maven-build-C71A36?style=flat-square) ![JUnit 5](https://img.shields.io/badge/JUnit-5-25A162?style=flat-square)
 
 ## Application preview
@@ -269,7 +271,7 @@ Full request fields, example payloads, response shapes and status codes: [API do
 
 Unit tests (`*Test.java`) run without a database via `mvn test`. Integration tests (`*IT.java`) run against an isolated MySQL database via `mvn verify` when `IT_DB_URL`, `IT_DB_USER` and `IT_DB_PASSWORD` are set; otherwise Failsafe skips them.
 
-Verified results on an isolated local MySQL 8 instance: **23 unit tests and 16 integration tests passed, 0 failed, 0 skipped**. See [Testing documentation](docs/TESTING.md) for the exact commands, isolation guards and verified environment.
+Verified local results on an isolated MySQL 8 instance: **23 unit tests and 16 integration tests passed, 0 failed, 0 skipped**. The [Java CI](https://github.com/Vedant2426/agri-supply-chain/actions/workflows/ci.yml) GitHub Actions workflow runs both suites on an isolated MySQL 8.4 service container for pushes and pull requests to `main`. See [Testing documentation](docs/TESTING.md) for commands, isolation guards, CI details and the verified local environment.
 
 ```bash
 mvn clean test
@@ -290,7 +292,7 @@ All nine 1440 px captures are in the [screenshot gallery](docs/screenshots/).
 
 ## Limitations
 
-- Local demonstration application; no public deployment or CI workflow is configured.
+- Local demonstration application; no public deployment or continuous deployment is configured (CI runs automated tests only).
 - No authentication, authorization or CSRF protection — the HTTP server binds to `127.0.0.1` by default and must not be exposed publicly.
 - Single-user, single-threaded per request with a fixed small connection pool; not intended for high concurrency.
 - Destructive reset safeguards: `01_schema.sql` and `02_seed_data.sql` are non-destructive; dropping tables requires `sql/99_reset_database.sql` or `--reset-db --confirm-reset` against an isolated development database.

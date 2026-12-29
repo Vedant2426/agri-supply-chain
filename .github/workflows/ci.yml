@@ -1,0 +1,238 @@
+name: Java CI
+
+'on':
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Maven verify (JDK 17, MySQL 8.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: agri_ci_test
+          MYSQL_USER: agri_ci
+          MYSQL_PASSWORD: ci_only_mysql_password
+          MYSQL_ROOT_PASSWORD: ci_only_root_password
+        ports:
+          - '127.0.0.1:3306:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-start-period=30s
+          --health-retries=20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Temurin JDK 17 with Maven cache
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Verify MySQL is ready
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if python3 -c 'import socket; s = socket.create_connection(("127.0.0.1", 3306), timeout=2); s.close()'; then
+              echo "MySQL is accepting TCP connections on 127.0.0.1:3306"
+              exit 0
+            fi
+            echo "Waiting for MySQL (attempt ${attempt}/30)..."
+            sleep 2
+          done
+          echo "MySQL did not become reachable on 127.0.0.1:3306 within 60 seconds" >&2
+          exit 1
+
+      - name: Run unit and integration tests
+        env:
+          IT_DB_URL: jdbc:mysql://127.0.0.1:3306/agri_ci_test?allowPublicKeyRetrieval=true
+          IT_DB_USER: agri_ci
+          IT_DB_PASSWORD: ci_only_mysql_password
+          IT_DB_RESET: "true"
+        run: mvn -B -ntp clean verify
+
+      - name: Verify test results and write job summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          FIELDS = ("tests", "failures", "errors", "skipped")
+
+
+          def zero_counts():
+              return {k: 0 for k in FIELDS}
+
+
+          def read_reports(pattern, kind):
+              files = sorted(glob.glob(pattern))
+              total = zero_counts()
+              suites = {}
+              errors = []
+              for path in files:
+                  try:
+                      root = ET.parse(path).getroot()
+                  except (ET.ParseError, OSError) as exc:
+                      errors.append(f"Malformed or unreadable {kind} report {path}: {exc}")
+                      continue
+                  if root.tag == "testsuite":
+                      elements = [root]
+                  elif root.tag == "testsuites":
+                      elements = root.findall(".//testsuite")
+                  else:
+                      errors.append(
+                          f"Invalid root <{root.tag}> in {kind} report {path}; "
+                          "expected <testsuite> or <testsuites>."
+                      )
+                      continue
+                  if not elements:
+                      errors.append(f"No <testsuite> elements found in {kind} report {path}.")
+                      continue
+                  for el in elements:
+                      name = el.attrib.get("name", os.path.basename(path)).split(".")[-1]
+                      try:
+                          counts = {k: int(el.attrib.get(k, 0)) for k in FIELDS}
+                      except ValueError as exc:
+                          errors.append(
+                              f"Invalid count attribute in {kind} report {path} "
+                              f"(suite {name}): {exc}"
+                          )
+                          continue
+                      if any(v < 0 for v in counts.values()):
+                          errors.append(
+                              f"Negative count attribute in {kind} report {path} (suite {name})."
+                          )
+                          continue
+                      target = suites.setdefault(name, zero_counts())
+                      for k in FIELDS:
+                          target[k] += counts[k]
+                          total[k] += counts[k]
+              return files, total, suites, errors
+
+
+          def passed(c):
+              return c["tests"] - c["failures"] - c["errors"] - c["skipped"]
+
+
+          unit_files, unit_total, _, unit_errors = read_reports(
+              "target/surefire-reports/TEST-*.xml", "Surefire"
+          )
+          it_files, it_total, it_suites, it_errors = read_reports(
+              "target/failsafe-reports/TEST-*.xml", "Failsafe"
+          )
+          report_errors = unit_errors + it_errors
+          combined = {k: unit_total[k] + it_total[k] for k in FIELDS}
+
+          summary = [
+              "## Java CI Test Results",
+              "",
+              "| Suite | Passed | Failed | Errored | Skipped | Total |",
+              "| --- | ---: | ---: | ---: | ---: | ---: |",
+          ]
+          for label, counts in (
+              ("Unit (Surefire)", unit_total),
+              ("Integration (Failsafe)", it_total),
+              ("**Total**", combined),
+          ):
+              summary.append(
+                  f"| {label} | {passed(counts)} | {counts['failures']} | "
+                  f"{counts['errors']} | {counts['skipped']} | {counts['tests']} |"
+              )
+          summary.append("")
+          summary.append(f"Report files found: {len(unit_files)} Surefire, {len(it_files)} Failsafe.")
+          if not unit_files or not it_files or report_errors:
+              summary.append("")
+              summary.append(
+                  f"Note: incomplete or invalid report sets "
+                  f"({len(report_errors)} malformed/invalid report error(s))."
+              )
+              for err in report_errors:
+                  summary.append(f"- {err}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(summary) + "\n")
+          print("\n".join(summary))
+
+          problems = list(report_errors)
+
+          if not unit_files or unit_total["tests"] == 0:
+              problems.append("No unit (Surefire) tests were executed or reported.")
+          if unit_total["skipped"] > 0:
+              problems.append(f"Unit tests skipped {unit_total['skipped']} test(s).")
+          if unit_total["failures"] or unit_total["errors"]:
+              problems.append(
+                  f"Unit tests reported {unit_total['failures']} failure(s) "
+                  f"and {unit_total['errors']} error(s)."
+              )
+
+          # Baseline minimum only: future test additions increase counts and are allowed.
+          MIN_IT_TESTS = 16
+          EXPECTED_IT_SUITES = ("DbIntegrationIT", "ApiWorkflowIT", "ApiReportsAndErrorsIT")
+
+          if not it_files:
+              problems.append("No Failsafe XML reports found: integration tests are absent.")
+
+          for expected in EXPECTED_IT_SUITES:
+              if expected not in it_suites:
+                  problems.append(f"Integration suite {expected} is missing from Failsafe reports.")
+
+          for name, suite in sorted(it_suites.items()):
+              if suite["tests"] == 0:
+                  problems.append(f"Integration suite {name} executed 0 tests.")
+              if suite["skipped"] > 0:
+                  problems.append(f"Integration suite {name} skipped {suite['skipped']} test(s).")
+
+          if it_total["tests"] < MIN_IT_TESTS:
+              problems.append(
+                  f"Only {it_total['tests']} integration tests ran; "
+                  f"expected at least {MIN_IT_TESTS} baseline tests."
+              )
+          if it_total["failures"] or it_total["errors"]:
+              problems.append(
+                  f"Integration tests reported {it_total['failures']} failure(s) "
+                  f"and {it_total['errors']} error(s)."
+              )
+
+          if problems:
+              for problem in problems:
+                  print(f"::error::{problem}")
+              sys.exit(1)
+
+          print(
+              f"Verified {unit_total['tests']} unit tests and {it_total['tests']} "
+              "integration tests ran with no skips or failures."
+          )
+          PY
+
+      - name: Upload Surefire and Failsafe XML reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/TEST-*.xml
+            target/failsafe-reports/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 7
